@@ -14,6 +14,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
 #define ID_BTN_SAVE 101
 #define ID_RADIO_PNG 201
 #define ID_RADIO_JPG 202
@@ -134,10 +139,6 @@ LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 		if (HIWORD(wParam) == BN_CLICKED) {
 			switch (LOWORD(wParam)) {
 			case ID_BTN_SAVE: {
-				if (g_outputFormat != FORMAT_BMP) {
-					MessageBoxW(hWnd, L"PNG/JPG export is not implemented yet.", L"Error", MB_OK | MB_ICONERROR);
-					break;
-				}
 				size_t bmpSize = 0;
 				uint8_t* bmpData = GetClipboardBmp(&bmpSize);
 
@@ -158,6 +159,41 @@ LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) 
 					DWORD written = 0;
 					WriteFile(hFile, bmpData, bmpSize, &written, NULL);
 					CloseHandle(hFile);
+				}
+				else if (g_outputFormat == FORMAT_PNG) {
+					int width, height, channels;
+					uint8_t* pixels = stbi_load_from_memory(bmpData, bmpSize, &width, &height, &channels, 0);
+					if (!pixels) {
+						MessageBoxW(hWnd, L"Failed to load image!", L"Error", MB_OK | MB_ICONERROR);
+						free(bmpData);
+						break;
+					}
+
+					int success = stbi_write_png("output.png", width, height, channels, pixels, width * channels);
+
+					stbi_image_free(pixels);
+
+					if (!success) {
+						MessageBoxW(hWnd, L"Failed to save image file!", L"Error", MB_OK | MB_ICONERROR);
+					}
+				}
+				else if (g_outputFormat == FORMAT_JPG) {
+					int width, height, channels;
+					uint8_t* pixels = stbi_load_from_memory(bmpData, bmpSize, &width, &height, &channels, 3);
+					if (!pixels) {
+						MessageBoxW(hWnd, L"Failed to load image!", L"Error", MB_OK | MB_ICONERROR);
+						free(bmpData);
+						break;
+					}
+
+					int quality = 90;
+					int success = stbi_write_jpg("output.jpg", width, height, 3, pixels, quality);
+
+					stbi_image_free(pixels);
+
+					if (!success) {
+						MessageBoxW(hWnd, L"Failed to save image file!", L"Error", MB_OK | MB_ICONERROR);
+					}
 				}
 
 				free(bmpData);
