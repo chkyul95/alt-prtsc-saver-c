@@ -38,41 +38,65 @@ uint8_t* GetClipboardBmp(size_t* outSize) {
 	}
 
 	SIZE_T dibSize = GlobalSize(hData);
-	void* pDib = GlobalLock(hData);
-	if (!pDib || dibSize < sizeof(BITMAPINFOHEADER)) {
-		if (pDib) GlobalUnlock(hData);
+	if (dibSize < sizeof(BITMAPINFOHEADER) || dibSize >(SIZE_T)(UINT32_MAX - sizeof(BITMAPINFOHEADER))) {
 		CloseClipboard();
 		return NULL;
 	}
 
-	BITMAPINFOHEADER* bih = (BITMAPINFOHEADER*)pDib;
+	const uint8_t* pDib = (const uint8_t*)GlobalLock(hData);
+	if (!pDib) {
+		CloseClipboard();
+		return NULL;
+	}
+
+	const BITMAPINFOHEADER* bih = (const BITMAPINFOHEADER*)pDib;
+	if (bih->biSize < sizeof(BITMAPINFOHEADER) || bih->biSize > dibSize) {
+		GlobalUnlock(hData);
+		CloseClipboard();
+		return NULL;
+	}
 
 	DWORD headerSize = bih->biSize;
 	DWORD colorTableSize = 0;
 
 	if (bih->biBitCount <= 8) {
 		DWORD colors = bih->biClrUsed ? bih->biClrUsed : (1U << bih->biBitCount);
+		if (colors > (dibSize - headerSize) / sizeof(RGBQUAD)) {
+			GlobalUnlock(hData);
+			CloseClipboard();
+			return NULL;
+		}
 		colorTableSize = colors * sizeof(RGBQUAD);
 	}
 	else if (bih->biCompression == BI_BITFIELDS && headerSize == sizeof(BITMAPINFOHEADER)) {
+		if (dibSize - headerSize < 3 * sizeof(DWORD)) {
+			GlobalUnlock(hData);
+			CloseClipboard();
+			return NULL;
+		}
 		colorTableSize = 3 * sizeof(DWORD);
+	}
+
+	size_t totalSize = sizeof(BITMAPFILEHEADER) + dibSize;
+	uint8_t* bmpBuffer = (uint8_t*)malloc(totalSize);
+	if (!bmpBuffer) {
+		GlobalUnlock(hData);
+		CloseClipboard();
+		return NULL;
 	}
 
 	BITMAPFILEHEADER bfh = { 0 };
 	bfh.bfType = 0x4D42;
-	bfh.bfSize = (DWORD)(sizeof(BITMAPFILEHEADER) + dibSize);
+	bfh.bfSize = (DWORD)totalSize;
 	bfh.bfOffBits = sizeof(BITMAPFILEHEADER) + headerSize + colorTableSize;
 
-	size_t totalSize = sizeof(BITMAPFILEHEADER) + dibSize;
-	uint8_t* bmpBuffer = (uint8_t*)malloc(totalSize);
-	if (bmpBuffer) {
-		memcpy(bmpBuffer, &bfh, sizeof(BITMAPFILEHEADER));
-		memcpy(bmpBuffer + sizeof(BITMAPFILEHEADER), pDib, dibSize);
-		if (outSize) *outSize = totalSize;
-	}
+	memcpy(bmpBuffer, &bfh, sizeof(BITMAPFILEHEADER));
+	memcpy(bmpBuffer + sizeof(BITMAPFILEHEADER), pDib, dibSize);
 
 	GlobalUnlock(hData);
 	CloseClipboard();
+
+	*outSize = totalSize;
 	return bmpBuffer;
 }
 
