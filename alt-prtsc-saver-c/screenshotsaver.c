@@ -1,0 +1,184 @@
+// screenshotsaver.c
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ID_BTN_SAVE 101
+#define ID_RADIO_PNG 201
+#define ID_RADIO_JPG 202
+#define ID_RADIO_BMP 203
+
+uint8_t* GetClipboardBmp(size_t* outSize) {
+	if (!outSize) return NULL;
+	*outSize = 0;
+
+	if (!IsClipboardFormatAvailable(CF_DIB)) {
+		return NULL;
+	}
+
+	if (!OpenClipboard(NULL)) {
+		return NULL;
+	}
+
+	HANDLE hData = GetClipboardData(CF_DIB);
+	if (!hData) {
+		CloseClipboard();
+		return NULL;
+	}
+
+	SIZE_T dibSize = GlobalSize(hData);
+	void* pDib = GlobalLock(hData);
+	if (!pDib || dibSize < sizeof(BITMAPINFOHEADER)) {
+		if (pDib) GlobalUnlock(hData);
+		CloseClipboard();
+		return NULL;
+	}
+
+	BITMAPINFOHEADER* bih = (BITMAPINFOHEADER*)pDib;
+
+	DWORD headerSize = bih->biSize;
+	DWORD colorTableSize = 0;
+
+	if (bih->biBitCount <= 8) {
+		DWORD colors = bih->biClrUsed ? bih->biClrUsed : (1U << bih->biBitCount);
+		colorTableSize = colors * sizeof(RGBQUAD);
+	}
+	else if (bih->biCompression == BI_BITFIELDS && headerSize == sizeof(BITMAPINFOHEADER)) {
+		colorTableSize = 3 * sizeof(DWORD);
+	}
+
+	BITMAPFILEHEADER bfh = { 0 };
+	bfh.bfType = 0x4D42;
+	bfh.bfSize = (DWORD)(sizeof(BITMAPFILEHEADER) + dibSize);
+	bfh.bfOffBits = sizeof(BITMAPFILEHEADER) + headerSize + colorTableSize;
+
+	size_t totalSize = sizeof(BITMAPFILEHEADER) + dibSize;
+	uint8_t* bmpBuffer = (uint8_t*)malloc(totalSize);
+	if (bmpBuffer) {
+		memcpy(bmpBuffer, &bfh, sizeof(BITMAPFILEHEADER));
+		memcpy(bmpBuffer + sizeof(BITMAPFILEHEADER), pDib, dibSize);
+		if (outSize) *outSize = totalSize;
+	}
+
+	GlobalUnlock(hData);
+	CloseClipboard();
+	return bmpBuffer;
+}
+
+enum OutputFormat {
+	FORMAT_PNG = 1,
+	FORMAT_JPG,
+	FORMAT_BMP
+};
+
+enum OutputFormat g_outputFormat;
+
+LRESULT CALLBACK WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) {
+	switch (uMsg) {
+	case WM_CREATE: {
+		HINSTANCE hInst = (HINSTANCE)GetWindowLongPtrW(hWnd, GWLP_HINSTANCE);
+		CreateWindowW(L"BUTTON", L"Save", WS_TABSTOP | WS_VISIBLE | WS_CHILD | BS_DEFPUSHBUTTON, 130, 80, 120, 35,
+			hWnd, (HMENU)ID_BTN_SAVE, hInst, NULL);
+		CreateWindowExW(0, L"BUTTON", L"PNG", WS_VISIBLE | WS_CHILD | WS_GROUP | BS_AUTORADIOBUTTON, 20, 20, 120, 25,
+			hWnd, (HMENU)ID_RADIO_PNG, hInst, NULL);
+		CreateWindowExW(0, L"BUTTON", L"JPG", WS_VISIBLE | WS_CHILD | BS_AUTORADIOBUTTON, 20, 40, 120, 25,
+			hWnd, (HMENU)ID_RADIO_JPG, hInst, NULL);
+		HANDLE hButtonBmp = CreateWindowExW(0, L"BUTTON", L"BMP", WS_VISIBLE | WS_CHILD | BS_AUTORADIOBUTTON, 20, 60, 120, 25,
+			hWnd, (HMENU)ID_RADIO_BMP, hInst, NULL);
+
+		SendMessageW(hButtonBmp, BM_SETCHECK, BST_CHECKED, 0);
+		g_outputFormat = FORMAT_BMP;
+		break;
+	}
+	case WM_COMMAND: {
+		if (HIWORD(wParam) == BN_CLICKED) {
+			switch (LOWORD(wParam)) {
+			case ID_BTN_SAVE: {
+				if (g_outputFormat != FORMAT_BMP) {
+					MessageBoxW(hWnd, L"PNG/JPG export is not implemented yet.", L"Error", MB_OK | MB_ICONERROR);
+					break;
+				}
+				size_t bmpSize = 0;
+				uint8_t* bmpData = GetClipboardBmp(&bmpSize);
+
+				if (!bmpData) {
+					MessageBoxW(hWnd, L"Failed to read image from clipboard!", L"Error", MB_OK | MB_ICONERROR);
+					break;
+				}
+
+				if (g_outputFormat == FORMAT_BMP) {
+					HANDLE hFile = CreateFileW(L"output.bmp", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+
+					if (hFile == INVALID_HANDLE_VALUE) {
+						MessageBoxW(hWnd, L"Failed to create image file!", L"Error", MB_OK | MB_ICONERROR);
+						free(bmpData);
+						break;
+					}
+
+					DWORD written = 0;
+					WriteFile(hFile, bmpData, bmpSize, &written, NULL);
+					CloseHandle(hFile);
+				}
+
+				free(bmpData);
+				break;
+			}
+			case ID_RADIO_PNG:
+				g_outputFormat = FORMAT_PNG;
+				break;
+			case ID_RADIO_JPG:
+				g_outputFormat = FORMAT_JPG;
+				break;
+			case ID_RADIO_BMP:
+				g_outputFormat = FORMAT_BMP;
+				break;
+			}
+		}
+		break;
+	}
+	case WM_DESTROY: {
+		PostQuitMessage(0);
+		return 0;
+	}
+	}
+	return DefWindowProcW(hWnd, uMsg, wParam, lParam);
+}
+
+int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) {
+	const wchar_t CLASS_NAME[] = L"AltPrtScSaver";
+
+	WNDCLASSW wc = { 0 };
+	wc.lpfnWndProc = WindowProc;
+	wc.hInstance = hInstance;
+	wc.lpszClassName = CLASS_NAME;
+	wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
+	wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+
+	RegisterClassW(&wc);
+
+	HWND hWnd = CreateWindowExW(0, CLASS_NAME, L"Clipboard Screenshot Saver",
+		WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 400, 250, NULL, NULL, hInstance, NULL);
+
+	if (hWnd == NULL) return 0;
+
+	ShowWindow(hWnd, nCmdShow);
+
+	MSG msg = { 0 };
+	while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+		TranslateMessage(&msg);
+		DispatchMessageW(&msg);
+	}
+
+	return (int)msg.wParam;
+}
