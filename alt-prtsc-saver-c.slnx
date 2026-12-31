@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="alt-prtsc-saver-c/alt-prtsc-saver-c.vcxproj" />
+</Solution>
